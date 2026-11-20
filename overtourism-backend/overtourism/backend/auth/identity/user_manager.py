@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
-from threading import RLock
 from uuid import uuid4
 
 from overtourism.backend.auth.identity.users import User, UserRepository, UserRole
@@ -14,27 +13,17 @@ from overtourism.backend.auth.identity.users import User, UserRepository, UserRo
 class UserManager:
     def __init__(self, repository: UserRepository) -> None:
         self._repository = repository
-        self._lock = RLock()
-        self._users_by_id: dict[str, User] = {}
-        self._users_by_subject: dict[str, User] = {}
-        self.reload()
-
-    def reload(self) -> None:
-        with self._lock:
-            self._reload_locked()
 
     def list_users(self, territory: str | None = None) -> list[User]:
-        with self._lock:
-            users = list(self._users_by_id.values())
-            if territory is not None:
-                users = [user for user in users if territory in user.territories]
-            return sorted(users, key=lambda user: user.identifier)
+        users = self._repository.load_users()
+        if territory is not None:
+            users = [user for user in users if territory in user.territories]
+        return sorted(users, key=lambda user: user.identifier)
 
     def get_active_user_by_subject(self, subject: str) -> User | None:
         normalized_subject = subject.strip()
-        with self._lock:
-            user = self._users_by_subject.get(normalized_subject)
-            return user if user is not None and user.is_active else None
+        user = self._repository.load_user_by_subject(normalized_subject)
+        return user if user is not None and user.is_active else None
 
     def claim_user_by_identifier(self, identifier: str, subject: str) -> User | None:
         normalized_identifier = identifier.strip().casefold()
@@ -42,14 +31,11 @@ class UserManager:
         if not normalized_identifier or not normalized_subject:
             return None
 
-        with self._lock:
-            self._repository.bind_subject_if_unlinked(
-                normalized_identifier,
-                normalized_subject,
-            )
-            self._reload_locked()
-            user = self._users_by_subject.get(normalized_subject)
-            return user if user is not None and user.is_active else None
+        self._repository.bind_subject_if_unlinked(
+            normalized_identifier,
+            normalized_subject,
+        )
+        return self.get_active_user_by_subject(normalized_subject)
 
     def create_user(
         self,
@@ -76,10 +62,8 @@ class UserManager:
             created_at=now,
             updated_at=now,
         )
-        with self._lock:
-            self._repository.save_user(user)
-            self._reload_locked()
-            return self._users_by_id[user.user_id]
+        self._repository.save_user(user)
+        return user
 
     def create_first_admin(self, identifier: str) -> User:
         normalized_identifier = identifier.strip().casefold()
@@ -97,12 +81,9 @@ class UserManager:
             created_at=now,
             updated_at=now,
         )
-        with self._lock:
-            if not self._repository.create_first_admin_if_empty(user):
-                self._reload_locked()
-                raise ValueError("The user registry is not empty")
-            self._reload_locked()
-            return self._users_by_id[user.user_id]
+        if not self._repository.create_first_admin_if_empty(user):
+            raise ValueError("The user registry is not empty")
+        return user
 
     def update_user(
         self,
@@ -112,50 +93,33 @@ class UserManager:
         territories: Iterable[str] | None = None,
         is_active: bool | None = None,
     ) -> User:
-        with self._lock:
-            current_user = self._users_by_id.get(user_id)
-            if current_user is None:
-                raise KeyError(f"User '{user_id}' not found")
+        current_user = self._repository.load_user(user_id)
+        if current_user is None:
+            raise KeyError(f"User '{user_id}' not found")
 
-            updated_role = current_user.role if role is None else UserRole(role)
-            if territories is None:
-                updated_territories = (
-                    frozenset()
-                    if updated_role is UserRole.ADMIN
-                    else current_user.territories
-                )
-            else:
-                updated_territories = self._normalize_territories(territories)
-            self._validate_territories(updated_role, updated_territories)
-
-            updated_user = replace(
-                current_user,
-                role=updated_role,
-                territories=updated_territories,
-                is_active=(current_user.is_active if is_active is None else is_active),
-                updated_at=datetime.now(UTC),
+        updated_role = current_user.role if role is None else UserRole(role)
+        if territories is None:
+            updated_territories = (
+                frozenset()
+                if updated_role is UserRole.ADMIN
+                else current_user.territories
             )
-            self._repository.save_user(updated_user)
-            self._reload_locked()
-            return self._users_by_id[user_id]
+        else:
+            updated_territories = self._normalize_territories(territories)
+        self._validate_territories(updated_role, updated_territories)
+
+        updated_user = replace(
+            current_user,
+            role=updated_role,
+            territories=updated_territories,
+            is_active=(current_user.is_active if is_active is None else is_active),
+            updated_at=datetime.now(UTC),
+        )
+        self._repository.save_user(updated_user)
+        return updated_user
 
     def deactivate_user(self, user_id: str) -> User:
         return self.update_user(user_id, is_active=False)
-
-    def _reload_locked(self) -> None:
-        try:
-            users = self._repository.load_users()
-            users_by_id = {user.user_id: user for user in users}
-            users_by_subject = {
-                user.subject: user for user in users if user.subject is not None
-            }
-        except Exception:
-            self._users_by_id = {}
-            self._users_by_subject = {}
-            raise
-
-        self._users_by_id = users_by_id
-        self._users_by_subject = users_by_subject
 
     def _normalize_territories(
         self,

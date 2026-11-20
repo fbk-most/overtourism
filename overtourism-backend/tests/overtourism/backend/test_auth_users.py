@@ -40,7 +40,6 @@ def _register_admin(
         territories=[],
     )
     repository.save_user(replace(admin, subject="admin-sub"))
-    user_manager.reload()
     handler.user_manager = user_manager
     client.app.dependency_overrides[get_auth_context] = lambda: AuthContext(
         authenticated=True,
@@ -51,7 +50,7 @@ def _register_admin(
     return user_manager, repository
 
 
-def test_user_changes_are_persisted_and_refreshed_in_memory(user_manager) -> None:
+def test_user_changes_are_persisted_and_read_from_repository(user_manager) -> None:
     manager, repository = user_manager
 
     user = manager.create_user(
@@ -72,12 +71,42 @@ def test_user_changes_are_persisted_and_refreshed_in_memory(user_manager) -> Non
 
     linked_user = replace(updated_user, subject="subject-1")
     repository.save_user(linked_user)
-    manager.reload()
     assert manager.get_active_user_by_subject("subject-1") == linked_user
 
     manager.deactivate_user(user.user_id)
     assert manager.get_active_user_by_subject("subject-1") is None
     assert manager.list_users()[0].is_active is False
+
+
+def test_user_changes_are_visible_to_another_manager_immediately(user_manager) -> None:
+    writer, repository = user_manager
+    observer = UserManager(repository)
+    user = writer.create_user(
+        identifier="person@example.org",
+        role=UserRole.EDITOR,
+        territories={"molveno"},
+    )
+    linked_user = writer.claim_user_by_identifier(
+        "person@example.org",
+        "subject-1",
+    )
+    assert linked_user is not None
+    assert observer.list_users() == [linked_user]
+
+    updated_user = writer.update_user(
+        user.user_id,
+        role=UserRole.VIEWER,
+        territories={"fazzon"},
+    )
+
+    observed_user = observer.get_active_user_by_subject("subject-1")
+    assert observed_user == updated_user
+    assert observer.list_users() == [updated_user]
+
+    writer.deactivate_user(user.user_id)
+
+    assert observer.get_active_user_by_subject("subject-1") is None
+    assert observer.list_users()[0].is_active is False
 
 
 @pytest.mark.parametrize(
@@ -175,7 +204,10 @@ def test_inactive_and_unlinked_users_are_not_resolved(user_manager) -> None:
     assert manager.get_active_user_by_subject(user.user_id) is None
 
 
-def test_failed_reload_clears_cached_users(user_manager, monkeypatch) -> None:
+def test_repository_failures_are_not_hidden_by_stale_users(
+    user_manager,
+    monkeypatch,
+) -> None:
     manager, repository = user_manager
     user = manager.create_user(
         identifier="person@example.org",
@@ -183,20 +215,20 @@ def test_failed_reload_clears_cached_users(user_manager, monkeypatch) -> None:
         territories={"molveno"},
     )
     repository.save_user(replace(user, subject="subject-1"))
-    manager.reload()
 
-    def fail_to_load_users():
+    def fail_to_load(*_args):
         raise RuntimeError("database unavailable")
 
-    monkeypatch.setattr(repository, "load_users", fail_to_load_users)
+    monkeypatch.setattr(repository, "load_user_by_subject", fail_to_load)
+    monkeypatch.setattr(repository, "load_users", fail_to_load)
+
     with pytest.raises(RuntimeError, match="database unavailable"):
-        manager.reload()
+        manager.get_active_user_by_subject("subject-1")
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        manager.list_users()
 
-    assert manager.get_active_user_by_subject("subject-1") is None
-    assert manager.list_users() == []
 
-
-def test_admin_user_api_mutations_refresh_cache(client, handler, manager) -> None:
+def test_admin_user_api_mutations_are_visible_immediately(client, handler, manager) -> None:
     user_manager, _ = _register_admin(client, handler, manager)
 
     created_response = client.post(
@@ -314,7 +346,6 @@ def test_current_user_and_role_list_require_no_admin_role(
         territories=["molveno"],
     )
     repository.save_user(replace(user, subject="viewer-sub"))
-    user_manager.reload()
     handler.user_manager = user_manager
     client.app.dependency_overrides[get_auth_context] = lambda: AuthContext(
         authenticated=True,

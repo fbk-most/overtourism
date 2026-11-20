@@ -72,10 +72,16 @@ class SQLUserRepository:
         statement = (
             select(UserORM)
             .options(selectinload(UserORM.territory_rows))
-            .order_by(UserORM.user_id)
+            .order_by(UserORM.identifier)
         )
         with self._session_factory() as session:
             return [self._to_user(row) for row in session.scalars(statement).all()]
+
+    def load_user(self, user_id: str) -> User | None:
+        return self._load_user(UserORM.user_id == user_id)
+
+    def load_user_by_subject(self, subject: str) -> User | None:
+        return self._load_user(UserORM.subject == subject)
 
     def save_user(self, user: User) -> None:
         with self._session_factory.begin() as session:
@@ -129,6 +135,16 @@ class SQLUserRepository:
                 return True
         except IntegrityError:
             return False
+
+    def _load_user(self, criterion: Any) -> User | None:
+        statement = (
+            select(UserORM)
+            .options(selectinload(UserORM.territory_rows))
+            .where(criterion)
+        )
+        with self._session_factory() as session:
+            row = session.scalar(statement)
+            return None if row is None else self._to_user(row)
 
     def _save_user_in_session(self, session: Session, user: User) -> None:
         stored_user = session.get(UserORM, user.user_id)

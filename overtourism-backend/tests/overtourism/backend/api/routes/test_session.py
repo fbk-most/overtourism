@@ -135,7 +135,6 @@ def test_session_owner_uses_internal_user_id_and_hides_it_from_response(
         territories=["territory-beta"],
     )
     repository.save_user(replace(invited_user, subject="user-sub"))
-    user_manager.reload()
 
     out_of_scope_response = client.post(
         f"/api/{territory}/sessions",
@@ -174,7 +173,6 @@ def test_viewer_can_edit_a_session_draft_but_cannot_save_it(
         territories=[territory],
     )
     repository.save_user(replace(viewer, subject="viewer-sub"))
-    user_manager.reload()
     handler.user_manager = user_manager
     client.app.dependency_overrides[get_auth_context] = lambda: AuthContext(
         authenticated=True,

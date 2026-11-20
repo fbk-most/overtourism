@@ -124,7 +124,6 @@ async def create_auth_user(
             role=data.role,
             territories=territories,
         )
-        user_manager.reload()
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -170,7 +169,6 @@ async def update_auth_user(
             territories=territories,
             is_active=data.is_active,
         )
-        user_manager.reload()
     except KeyError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -200,7 +198,6 @@ async def deactivate_auth_user(
 ) -> AuthUserResponse:
     try:
         user = user_manager.deactivate_user(user_id)
-        user_manager.reload()
     except KeyError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -52,7 +52,6 @@ def handler(tmp_path) -> Handler:
             territories=["territory-alpha"],
         )
         repository.save_user(replace(user, subject=subject))
-    user_manager.reload()
     return Handler(manager=manager, user_manager=user_manager)
 
 
@@ -387,7 +386,6 @@ def test_global_admin_can_access_unassigned_application_territories(
         territories=[],
     )
     repository.save_user(replace(admin, subject="global-admin"))
-    user_manager.reload()
     handler.user_manager = user_manager
 
     app = create_app(handler)
@@ -422,7 +420,6 @@ def test_auth_me_returns_all_model_territories_for_admin(
         territories=[],
     )
     repository.save_user(replace(admin, subject="global-admin"))
-    user_manager.reload()
     handler.user_manager = user_manager
 
     app = create_app(handler)
@@ -514,7 +511,6 @@ def test_force_index_download_requires_global_admin(
         territories=[],
     )
     repository.save_user(replace(admin, subject="global-admin"))
-    user_manager.reload()
     handler.user_manager = user_manager
 
     app = create_app(handler, extra_routers=[indexes_router])
@@ -564,7 +560,6 @@ def test_executor_data_download_requires_global_admin(
         territories=[],
     )
     repository.save_user(replace(admin, subject="global-admin"))
-    user_manager.reload()
     handler.user_manager = user_manager
 
     app = create_app(handler)
